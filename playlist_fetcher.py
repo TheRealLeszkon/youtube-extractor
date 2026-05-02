@@ -1,61 +1,65 @@
-import os
-from googleapiclient.discovery import build
-from dotenv import load_dotenv
-import yt_dlp
+from rich.console import Console
+from rich.progress import Progress, BarColumn, TextColumn, TaskProgressColumn
 
-load_dotenv()
+from youtube_api import fetch_playlist_videos
+from downloader import download_audio
 
-# 1. Match this exactly to your .env file
-API_KEY = "AIzaSyDOPgxdSpuQHxCZuz4ro69rlv8VWBdTWDU" #os.getenv("YOUTUBE_API_KEY") 
-print(API_KEY)
-PLAYLIST_ID = "PLSyeCRTcPB-PEn3eUNEiTOLxS30CqCADL"
-
-youtube = build("youtube", "v3", developerKey=API_KEY)
-
-videos = [] # Move this OUTSIDE the loop so it doesn't reset
-next_page_token = None
-
-while True:
-    request = youtube.playlistItems().list(
-        part='snippet,contentDetails',
-        playlistId=PLAYLIST_ID,
-        maxResults=50, # 2. Max limit is 50
-        pageToken=next_page_token # 3. Pass the token here
-    )
-    response = request.execute()
-
-    for item in response.get('items', []):
-        video_title = item['snippet']['title']
-        video_id = item['contentDetails']['videoId']
-        videos.append({'title': video_title, 'id': video_id})
-
-    next_page_token = response.get('nextPageToken')
-    
-    # Break if there are no more pages
-    if not next_page_token:
-        break
-
-# Using enumerate() is cleaner than managing 'i' manually
-def download_youtube_audio(url,output_folder="downloads"):
-
-    if not os.path.exists(output_folder):
-        os.makedirs(output_folder)
-    
-    ydl_opts = {
-        'format': 'bestaudio/best',  # Get the best quality audio
-        'outtmpl': f'{output_folder}/%(title)s.%(ext)s',
-        'postprocessors': [{
-            'key': 'FFmpegExtractAudio',
-            'preferredcodec': 'mp3',   # Convert to MP3
-            'preferredquality': '192', # Bitrate
-        }]
-    }
-
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        ydl.download([url])
-
-for i, video in enumerate(videos, 1):
-    print(f"{i}. Title: {video['title']} \n   (ID: {video['id']})")
-    download_youtube_audio(f"https://www.youtube.com/watch?v={video['id']}")    
+console = Console()
 
 
+def main():
+    # --- Fetch playlist ---
+    with console.status("[bold cyan]Fetching playlist...[/]", spinner="dots"):
+        videos = fetch_playlist_videos()
+
+    total = len(videos)
+    available = [v for v in videos if v["available"]]
+    skipped = total - len(available)
+
+    console.print(f"\n[bold green]Found {total} videos[/] ({skipped} unavailable)\n")
+
+    # --- Download each video ---
+    succeeded, failed = 0, 0
+
+    with Progress(
+        TextColumn("[bold]{task.fields[title]:.50}[/]"),
+        BarColumn(),
+        TaskProgressColumn(),
+        console=console,
+        transient=False,
+    ) as progress:
+
+        for i, video in enumerate(available, 1):
+            label = f"[{i}/{len(available)}] {video['title']}"
+            task = progress.add_task(label, total=100, title=label)
+
+            def hook(d, task=task):
+                if d["status"] == "downloading":
+                    pct = d.get("_percent_str", "0%").strip().replace("%", "")
+                    try:
+                        progress.update(task, completed=float(pct))
+                    except ValueError:
+                        pass
+                elif d["status"] == "finished":
+                    progress.update(task, completed=100)
+
+            ok = download_audio(video, hook)
+
+            if ok:
+                succeeded += 1
+            else:
+                failed += 1
+                progress.update(task, description=f"[red]FAILED[/] {video['title']}")
+
+    # --- Summary ---
+    console.print()
+    console.print(f"[bold green]✓ {succeeded} downloaded[/]", end="   ")
+    if failed:
+        console.print(f"[bold red]✗ {failed} failed[/]", end="")
+    if skipped:
+        console.print(f"   [dim]{skipped} skipped (unavailable)[/]", end="")
+    console.print()
+
+
+if __name__ == "__main__":
+    main()
