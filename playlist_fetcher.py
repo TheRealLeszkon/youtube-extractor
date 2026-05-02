@@ -6,7 +6,7 @@ import yt_dlp
 load_dotenv()
 
 # 1. Match this exactly to your .env file
-API_KEY = "AIzaSyDOPgxdSpuQHxCZuz4ro69rlv8VWBdTWDU" #os.getenv("YOUTUBE_API_KEY") 
+API_KEY = os.getenv("YOUTUBE_API_KEY") 
 print(API_KEY)
 PLAYLIST_ID = "PLSyeCRTcPB-PEn3eUNEiTOLxS30CqCADL"
 
